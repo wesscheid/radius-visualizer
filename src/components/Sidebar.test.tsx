@@ -113,3 +113,36 @@ test('typing 458.8 miles syncs feet to 4224 and stores 458.8 mi in meters', () =
   expect(milesInput.value).toBe('458');
   expect(feetInput.value).toBe('4224');
 });
+
+const typeInto = (input: HTMLInputElement, values: string[]) => {
+  values.forEach((v) => fireEvent.change(input, { target: { value: v } }));
+};
+
+test('clear-and-retype latitude 29.95 stores exactly 29.95 (not 95)', () => {
+  render(<Sidebar />);
+  const latInput = screen.getAllByLabelText('Latitude')[0] as HTMLInputElement;
+  expect(latInput.value).toBe('29.977921');
+  typeInto(latInput, ['', '2', '29', '29.', '29.9', '29.95']);
+  expect(latInput.value).toBe('29.95');
+  expect(useStore.getState().radii[0].lat).toBe(29.95);
+});
+
+test('clear-and-retype longitude -90.07 stores exactly -90.07 (not +7)', () => {
+  render(<Sidebar />);
+  const lngInput = screen.getAllByLabelText('Longitude')[0] as HTMLInputElement;
+  expect(lngInput.value).toBe('-90.06547');
+  typeInto(lngInput, ['', '-', '-9', '-90', '-90.', '-90.0', '-90.07']);
+  expect(lngInput.value).toBe('-90.07');
+  expect(useStore.getState().radii[0].lng).toBe(-90.07);
+});
+
+test('clearing latitude writes no NaN and blur reverts to stored value', () => {
+  render(<Sidebar />);
+  const latInput = screen.getAllByLabelText('Latitude')[0] as HTMLInputElement;
+  typeInto(latInput, ['']);
+  expect(latInput.value).toBe('');
+  expect(useStore.getState().radii[0].lat).toBe(29.977921);
+  fireEvent.blur(latInput);
+  expect(latInput.value).toBe('29.977921');
+  expect(useStore.getState().radii[0].lat).toBe(29.977921);
+});

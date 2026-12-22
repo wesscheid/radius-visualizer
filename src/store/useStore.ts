@@ -176,6 +176,18 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   updateRadius: async (id, updates) => {
+    // Never persist an invalid coordinate (NaN from a cleared field,
+    // out-of-range latitude, ...), whatever the caller parsed.
+    if (updates.lat !== undefined &&
+        (!Number.isFinite(updates.lat) || updates.lat < -90 || updates.lat > 90)) {
+      const { lat, ...rest } = updates;
+      updates = rest;
+    }
+    if (updates.lng !== undefined &&
+        (!Number.isFinite(updates.lng) || updates.lng < -180 || updates.lng > 180)) {
+      const { lng, ...rest } = updates;
+      updates = rest;
+    }
     const radius = get().radii.find(r => r.id === id);
     if (radius?.userId) {
       await setDoc(doc(db, 'radii', id), filterUndefined({ ...radius, ...updates }));

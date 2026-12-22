@@ -101,8 +101,8 @@ const AddRadiusModal: React.FC<AddRadiusModalProps> = ({ isOpen, onClose, onConf
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-dark-bg border border-dark-border rounded-xl shadow-2xl w-full max-w-sm overflow-hidden animate-in fade-in zoom-in duration-200">
-        <div className="flex items-center justify-between p-4 border-b border-dark-border bg-dark-surface">
+      <div className="bg-dark-bg border border-dark-border rounded-xl shadow-2xl w-full max-w-sm max-h-[90dvh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-200">
+        <div className="flex items-center justify-between p-4 border-b border-dark-border bg-dark-surface shrink-0">
           <h3 className="font-bold text-lg text-dark-text-primary">Add Location</h3>
           <button 
             onClick={onClose}
@@ -112,7 +112,7 @@ const AddRadiusModal: React.FC<AddRadiusModalProps> = ({ isOpen, onClose, onConf
           </button>
         </div>
         
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto min-h-0">
           {locatingMode === 'standard' ? (
             <div>
               <label className="block text-sm font-medium text-dark-text-secondary mb-1">Radius Distance</label>

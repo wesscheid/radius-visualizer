@@ -4,6 +4,7 @@ import { Trash2, Eye, EyeOff, Plus, FolderOpen, Crosshair, Target, AlertCircle, 
 import { clsx } from 'clsx';
 import { formatRadius, downloadFile, convertToCSV, convertToGeoJSON } from '../utils/format';
 import { useMilesFeetInput } from '../hooks/useMilesFeetInput';
+import { useCoordinateInput } from '../hooks/useCoordinateInput';
 import { auth, googleProvider } from '../firebase';
 import { distance } from '../utils/trilateration';
 import { parseLocationString } from '../utils/locationParser';
@@ -697,6 +698,10 @@ const Sidebar: React.FC = () => {
   );
 };
 
+const isValidLatLng = (lat: number, lng: number) =>
+  Number.isFinite(lat) && Number.isFinite(lng) &&
+  lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+
 interface EditPanelProps {
   selectedRadius: Radius;
   updateRadius: (id: string, updates: Partial<Radius>) => Promise<void>;
@@ -729,13 +734,23 @@ const EditPanel = ({
     (meters) => updateRadius(selectedRadius.id, { radiusMax: meters })
   );
 
+  // Lat/lng text drafts: intermediate states ("-", "29.", "") are kept
+  // as typed and never emitted, so retyping a coordinate can't eat the
+  // minus/decimal or write NaN. See useCoordinateInput.
+  const latInput = useCoordinateInput(selectedRadius.lat, -90, 90, (lat) =>
+    updateRadius(selectedRadius.id, { lat })
+  );
+  const lngInput = useCoordinateInput(selectedRadius.lng, -180, 180, (lng) =>
+    updateRadius(selectedRadius.id, { lng })
+  );
+
   React.useEffect(() => {
     setLocationInput(`${selectedRadius.lat.toFixed(6)}, ${selectedRadius.lng.toFixed(6)}`);
   }, [selectedRadius.lat, selectedRadius.lng]);
 
   const performSearch = async (val: string) => {
     const parsed = parseLocationString(val);
-    if (parsed) {
+    if (parsed && isValidLatLng(parsed.lat, parsed.lng)) {
       updateRadius(selectedRadius.id, { lat: parsed.lat, lng: parsed.lng });
       setMapCenter(parsed.lat, parsed.lng);
       setMapZoom(13);
@@ -752,6 +767,7 @@ const EditPanel = ({
           const result = results[0];
           const lat = parseFloat(result.lat);
           const lng = parseFloat(result.lon);
+          if (!isValidLatLng(lat, lng)) return;
           updateRadius(selectedRadius.id, { lat, lng });
           setMapCenter(lat, lng);
           setMapZoom(13);
@@ -765,7 +781,7 @@ const EditPanel = ({
   React.useEffect(() => {
     const timer = setTimeout(() => {
       const parsed = parseLocationString(locationInput);
-      if (parsed) {
+      if (parsed && isValidLatLng(parsed.lat, parsed.lng)) {
         updateRadius(selectedRadius.id, { lat: parsed.lat, lng: parsed.lng });
       }
     }, 500);
@@ -912,17 +928,19 @@ const EditPanel = ({
       <div className="flex gap-3">
         <div className="flex-1">
           <label className="block text-xs font-medium text-dark-text-secondary mb-1">Latitude</label>
-          <input 
-            type="number" step="any" value={selectedRadius.lat}
-            onChange={(e) => updateRadius(selectedRadius.id, { lat: parseFloat(e.target.value) })}
+          <input
+            type="text" inputMode="decimal" aria-label="Latitude" value={latInput.value}
+            onChange={(e) => latInput.onChange(e.target.value)}
+            onBlur={latInput.onBlur}
             className="w-full px-3 py-2 bg-dark-surface border border-dark-border rounded focus:outline-none focus:border-primary text-dark-text-primary"
           />
         </div>
         <div className="flex-1">
           <label className="block text-xs font-medium text-dark-text-secondary mb-1">Longitude</label>
-          <input 
-            type="number" step="any" value={selectedRadius.lng}
-            onChange={(e) => updateRadius(selectedRadius.id, { lng: parseFloat(e.target.value) })}
+          <input
+            type="text" inputMode="decimal" aria-label="Longitude" value={lngInput.value}
+            onChange={(e) => lngInput.onChange(e.target.value)}
+            onBlur={lngInput.onBlur}
             className="w-full px-3 py-2 bg-dark-surface border border-dark-border rounded focus:outline-none focus:border-primary text-dark-text-primary"
           />
         </div>
