@@ -5,8 +5,13 @@ export const FEET_IN_MILE = 5280;
 
 export const metersToImperial = (meters: number) => {
   const totalFeet = meters * METERS_TO_FEET;
-  const miles = Math.floor(totalFeet / FEET_IN_MILE);
-  const feet = Math.round(totalFeet % FEET_IN_MILE);
+  let miles = Math.floor(totalFeet / FEET_IN_MILE);
+  let feet = Math.round(totalFeet % FEET_IN_MILE);
+  // Rounding can push the remainder up to a full mile (e.g. 5279.6 ft).
+  if (feet >= FEET_IN_MILE) {
+    miles += 1;
+    feet -= FEET_IN_MILE;
+  }
   return { miles, feet };
 };
 

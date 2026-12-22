@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { useStore, Radius, IntersectionPoint, Group } from '../store/useStore';
 import { Trash2, Eye, EyeOff, Plus, FolderOpen, Crosshair, Target, AlertCircle, ChevronDown, ChevronRight, Download, Save, LogOut, LogIn, Search, Locate, FileText, Layers } from 'lucide-react';
 import { clsx } from 'clsx';
-import { formatRadius, metersToImperial, imperialToMeters, downloadFile, convertToCSV, convertToGeoJSON } from '../utils/format';
+import { formatRadius, downloadFile, convertToCSV, convertToGeoJSON } from '../utils/format';
+import { useMilesFeetInput } from '../hooks/useMilesFeetInput';
 import { auth, googleProvider } from '../firebase';
 import { distance } from '../utils/trilateration';
 import { parseLocationString } from '../utils/locationParser';
@@ -143,7 +144,6 @@ const Sidebar: React.FC = () => {
   const [tempLocation, setTempLocation] = useState<{lat: number, lng: number} | null>(null);
 
   const selectedRadius = radii.find(r => r.id === selectedRadiusId);
-  const { miles, feet } = selectedRadius ? metersToImperial(selectedRadius.radius) : { miles: 0, feet: 0 };
 
   const handleExport = (groupRadii: Radius[], groupIntersections: IntersectionPoint[], format: 'csv' | 'geojson') => {
     if (format === 'csv') {
@@ -356,7 +356,7 @@ const Sidebar: React.FC = () => {
         </div>
         <div className="md:hidden border-b border-dark-border -mt-1"></div>
 
-        <div className="p-4 border-b border-dark-border bg-dark-bg">
+        <div className="p-4 border-b border-dark-border bg-dark-bg shrink-0">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-xl font-bold text-dark-text-primary flex items-center gap-3">
               <img src="/logo.png" alt="MapR" className="w-8 h-8 object-contain" />
@@ -446,7 +446,7 @@ const Sidebar: React.FC = () => {
             </form>
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto p-4 space-y-6 bg-dark-bg pb-[calc(5rem+env(safe-area-inset-bottom,0px))] md:pb-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-6 bg-dark-bg pb-[calc(5rem+env(safe-area-inset-bottom,0px))] md:pb-4">
           <div className="bg-dark-surface border border-dark-border rounded-lg p-3">
              <div className="flex items-center justify-between mb-2">
                 <div className="flex flex-col">
@@ -644,13 +644,12 @@ const Sidebar: React.FC = () => {
         </div>
 
         {selectedRadius && (
-          <div className="hidden md:block p-4 bg-dark-bg border-t border-dark-border">
-             <EditPanel 
-               selectedRadius={selectedRadius} 
-               updateRadius={updateRadius} 
-               groups={groups} 
-               miles={miles} 
-               feet={feet} 
+          <div className="hidden md:block p-4 bg-dark-bg border-t border-dark-border min-h-0 overflow-y-auto md:max-h-[60%]">
+             <EditPanel
+               key={selectedRadius.id}
+               selectedRadius={selectedRadius}
+               updateRadius={updateRadius}
+               groups={groups}
                setMapCenter={setMapCenter}
                setMapZoom={setMapZoom}
              />
@@ -665,12 +664,11 @@ const Sidebar: React.FC = () => {
                  <h3 className="font-bold text-lg text-dark-text-primary">Edit Location</h3>
                  <button onClick={() => selectRadius(null)} className="text-sm text-blue-400 font-semibold px-2 py-1">Done</button>
             </div>
-            <EditPanel 
-                 selectedRadius={selectedRadius} 
-                 updateRadius={updateRadius} 
-                 groups={groups} 
-                 miles={miles} 
-                 feet={feet} 
+            <EditPanel
+                 key={selectedRadius.id}
+                 selectedRadius={selectedRadius}
+                 updateRadius={updateRadius}
+                 groups={groups}
                  setMapCenter={setMapCenter}
                  setMapZoom={setMapZoom}
             />
@@ -694,26 +692,33 @@ interface EditPanelProps {
   selectedRadius: Radius;
   updateRadius: (id: string, updates: Partial<Radius>) => Promise<void>;
   groups: Group[];
-  miles: number;
-  feet: number;
   setMapCenter: (lat: number, lng: number) => void;
   setMapZoom: (zoom: number) => void;
 }
 
-const EditPanel = ({ 
-  selectedRadius, 
-  updateRadius, 
-  groups, 
-  miles, 
-  feet, 
-  setMapCenter, 
-  setMapZoom 
+const EditPanel = ({
+  selectedRadius,
+  updateRadius,
+  groups,
+  setMapCenter,
+  setMapZoom
 }: EditPanelProps) => {
   const { locatingMode, focusOverlap, toggleFocusOverlap } = useStore();
   const [locationInput, setLocationInput] = useState(`${selectedRadius.lat.toFixed(6)}, ${selectedRadius.lng.toFixed(6)}`);
 
-  const { miles: minMiles, feet: minFeet } = metersToImperial(selectedRadius.radiusMin ?? selectedRadius.radius * 0.8);
-  const { miles: maxMiles, feet: maxFeet } = metersToImperial(selectedRadius.radiusMax ?? selectedRadius.radius * 1.2);
+  // Miles/feet field pairs. Decimal miles (e.g. 458.8) are accepted and
+  // sync the feet field; see useMilesFeetInput for the exact semantics.
+  const radiusInput = useMilesFeetInput(selectedRadius.radius, (meters) =>
+    updateRadius(selectedRadius.id, { radius: meters })
+  );
+  const minRadiusInput = useMilesFeetInput(
+    selectedRadius.radiusMin ?? selectedRadius.radius * 0.8,
+    (meters) => updateRadius(selectedRadius.id, { radiusMin: meters })
+  );
+  const maxRadiusInput = useMilesFeetInput(
+    selectedRadius.radiusMax ?? selectedRadius.radius * 1.2,
+    (meters) => updateRadius(selectedRadius.id, { radiusMax: meters })
+  );
 
   React.useEffect(() => {
     setLocationInput(`${selectedRadius.lat.toFixed(6)}, ${selectedRadius.lng.toFixed(6)}`);
@@ -766,42 +771,6 @@ const EditPanel = ({
     if (e.key === 'Enter') {
       performSearch(locationInput);
     }
-  };
-
-  const handleMilesChange = (m: string) => {
-    const newMiles = parseInt(m) || 0;
-    const newMeters = imperialToMeters(newMiles, feet);
-    updateRadius(selectedRadius.id, { radius: newMeters });
-  };
-
-  const handleFeetChange = (f: string) => {
-    const newFeet = parseInt(f) || 0;
-    const newMeters = imperialToMeters(miles, newFeet);
-    updateRadius(selectedRadius.id, { radius: newMeters });
-  };
-
-  const handleMinMilesChange = (m: string) => {
-    const val = parseInt(m) || 0;
-    const meters = imperialToMeters(val, minFeet);
-    updateRadius(selectedRadius.id, { radiusMin: meters });
-  };
-
-  const handleMinFeetChange = (f: string) => {
-    const val = parseInt(f) || 0;
-    const meters = imperialToMeters(minMiles, val);
-    updateRadius(selectedRadius.id, { radiusMin: meters });
-  };
-
-  const handleMaxMilesChange = (m: string) => {
-    const val = parseInt(m) || 0;
-    const meters = imperialToMeters(val, maxFeet);
-    updateRadius(selectedRadius.id, { radiusMax: meters });
-  };
-
-  const handleMaxFeetChange = (f: string) => {
-    const val = parseInt(f) || 0;
-    const meters = imperialToMeters(maxMiles, val);
-    updateRadius(selectedRadius.id, { radiusMax: meters });
   };
 
   return (
@@ -954,17 +923,21 @@ const EditPanel = ({
           <div className="flex gap-3">
             <div className="flex-1">
               <label className="block text-xs font-medium text-dark-text-secondary mb-1">Miles</label>
-              <input 
-                type="number" value={miles}
-                onChange={(e) => handleMilesChange(e.target.value)}
+              <input
+                type="number" step="any" min="0" inputMode="decimal" aria-label="Miles"
+                value={radiusInput.milesValue}
+                onChange={(e) => radiusInput.onMilesChange(e.target.value)}
+                onBlur={radiusInput.onBlur}
                 className="w-full px-3 py-2 bg-dark-surface border border-dark-border rounded focus:outline-none focus:border-primary text-dark-text-primary"
               />
             </div>
             <div className="flex-1">
               <label className="block text-xs font-medium text-dark-text-secondary mb-1">Feet</label>
-              <input 
-                type="number" value={feet}
-                onChange={(e) => handleFeetChange(e.target.value)}
+              <input
+                type="number" step="any" min="0" inputMode="decimal" aria-label="Feet"
+                value={radiusInput.feetValue}
+                onChange={(e) => radiusInput.onFeetChange(e.target.value)}
+                onBlur={radiusInput.onBlur}
                 className="w-full px-3 py-2 bg-dark-surface border border-dark-border rounded focus:outline-none focus:border-primary text-dark-text-primary"
               />
             </div>
@@ -1004,15 +977,19 @@ const EditPanel = ({
           <div>
             <label className="block text-[10px] font-medium text-dark-text-secondary mb-1">MIN RADIUS (Farther than...)</label>
             <div className="flex gap-2">
-              <input 
-                type="number" value={minMiles}
-                onChange={(e) => handleMinMilesChange(e.target.value)}
+              <input
+                type="number" step="any" min="0" inputMode="decimal" aria-label="Min miles"
+                value={minRadiusInput.milesValue}
+                onChange={(e) => minRadiusInput.onMilesChange(e.target.value)}
+                onBlur={minRadiusInput.onBlur}
                 className="flex-1 px-2 py-1 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary"
               />
               <span className="text-[10px] flex items-center">mi</span>
-              <input 
-                type="number" value={minFeet}
-                onChange={(e) => handleMinFeetChange(e.target.value)}
+              <input
+                type="number" step="any" min="0" inputMode="decimal" aria-label="Min feet"
+                value={minRadiusInput.feetValue}
+                onChange={(e) => minRadiusInput.onFeetChange(e.target.value)}
+                onBlur={minRadiusInput.onBlur}
                 className="flex-1 px-2 py-1 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary"
               />
               <span className="text-[10px] flex items-center">ft</span>
@@ -1022,15 +999,19 @@ const EditPanel = ({
           <div>
             <label className="block text-[10px] font-medium text-dark-text-secondary mb-1">MAX RADIUS (No farther than...)</label>
             <div className="flex gap-2">
-              <input 
-                type="number" value={maxMiles}
-                onChange={(e) => handleMaxMilesChange(e.target.value)}
+              <input
+                type="number" step="any" min="0" inputMode="decimal" aria-label="Max miles"
+                value={maxRadiusInput.milesValue}
+                onChange={(e) => maxRadiusInput.onMilesChange(e.target.value)}
+                onBlur={maxRadiusInput.onBlur}
                 className="flex-1 px-2 py-1 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary"
               />
               <span className="text-[10px] flex items-center">mi</span>
-              <input 
-                type="number" value={maxFeet}
-                onChange={(e) => handleMaxFeetChange(e.target.value)}
+              <input
+                type="number" step="any" min="0" inputMode="decimal" aria-label="Max feet"
+                value={maxRadiusInput.feetValue}
+                onChange={(e) => maxRadiusInput.onFeetChange(e.target.value)}
+                onBlur={maxRadiusInput.onBlur}
                 className="flex-1 px-2 py-1 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary"
               />
               <span className="text-[10px] flex items-center">ft</span>

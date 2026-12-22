@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Group } from '../store/useStore';
 import { imperialToMeters } from '../utils/format';
+import { useMilesFeetInput } from '../hooks/useMilesFeetInput';
 import { X, Target } from 'lucide-react';
 
 interface AddRadiusModalProps {
@@ -13,14 +14,19 @@ interface AddRadiusModalProps {
 }
 
 const AddRadiusModal: React.FC<AddRadiusModalProps> = ({ isOpen, onClose, onConfirm, groups, onCreateGroup, locatingMode }) => {
-  const [miles, setMiles] = useState<number | string>(0);
-  const [feet, setFeet] = useState<number | string>(2500);
-  
-  // Hybrid fields
-  const [minMiles, setMinMiles] = useState<number | string>(0);
-  const [minFeet, setMinFeet] = useState<number | string>(2000);
-  const [maxMiles, setMaxMiles] = useState<number | string>(0);
-  const [maxFeet, setMaxFeet] = useState<number | string>(3000);
+  // Distances are held in meters (the storage format); the miles/feet
+  // field pairs are views onto them via useMilesFeetInput, which accepts
+  // decimal miles (e.g. 458.8) and keeps the feet field in sync.
+  const [radiusMeters, setRadiusMeters] = useState(() => imperialToMeters(0, 2500));
+  const [minMeters, setMinMeters] = useState(() => imperialToMeters(0, 2000));
+  const [maxMeters, setMaxMeters] = useState(() => imperialToMeters(0, 3000));
+
+  const radiusInput = useMilesFeetInput(radiusMeters, setRadiusMeters);
+  const minRadiusInput = useMilesFeetInput(minMeters, setMinMeters);
+  const maxRadiusInput = useMilesFeetInput(maxMeters, setMaxMeters);
+  const { reset: resetRadiusInput } = radiusInput;
+  const { reset: resetMinRadiusInput } = minRadiusInput;
+  const { reset: resetMaxRadiusInput } = maxRadiusInput;
 
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [newGroupName, setNewGroupName] = useState<string>('');
@@ -29,39 +35,31 @@ const AddRadiusModal: React.FC<AddRadiusModalProps> = ({ isOpen, onClose, onConf
   // Reset state when modal opens
   useEffect(() => {
     if (isOpen) {
-      setMiles(0);
-      setFeet(2500);
-      setMinMiles(0);
-      setMinFeet(2000);
-      setMaxMiles(0);
-      setMaxFeet(3000);
+      setRadiusMeters(imperialToMeters(0, 2500));
+      setMinMeters(imperialToMeters(0, 2000));
+      setMaxMeters(imperialToMeters(0, 3000));
+      resetRadiusInput();
+      resetMinRadiusInput();
+      resetMaxRadiusInput();
       setSelectedGroupId('');
       setNewGroupName('');
       setIsCreatingNewGroup(false);
     }
-  }, [isOpen]);
+  }, [isOpen, resetRadiusInput, resetMinRadiusInput, resetMaxRadiusInput]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    // Ensure we have numbers
-    const m = miles === '' ? 0 : Number(miles);
-    const f = feet === '' ? 0 : Number(feet);
-    const minM = minMiles === '' ? 0 : Number(minMiles);
-    const minF = minFeet === '' ? 0 : Number(minFeet);
-    const maxM = maxMiles === '' ? 0 : Number(maxMiles);
-    const maxF = maxFeet === '' ? 0 : Number(maxFeet);
-
     let radius: number;
     let radiusMin: number | undefined;
     let radiusMax: number | undefined;
 
     if (locatingMode === 'hybrid') {
-      radiusMin = imperialToMeters(minM, minF);
-      radiusMax = imperialToMeters(maxM, maxF);
+      radiusMin = minMeters;
+      radiusMax = maxMeters;
       radius = (radiusMin + radiusMax) / 2;
     } else {
-      radius = imperialToMeters(m, f);
+      radius = radiusMeters;
     }
 
     let finalGroupId: string | null = selectedGroupId || null;
@@ -91,14 +89,11 @@ const AddRadiusModal: React.FC<AddRadiusModalProps> = ({ isOpen, onClose, onConf
     const isGroupValid = !isCreatingNewGroup || (isCreatingNewGroup && newGroupName.trim() !== '');
     
     if (locatingMode === 'hybrid') {
-      const min = imperialToMeters(minMiles === '' ? 0 : Number(minMiles), minFeet === '' ? 0 : Number(minFeet));
-      const max = imperialToMeters(maxMiles === '' ? 0 : Number(maxMiles), maxFeet === '' ? 0 : Number(maxFeet));
       // Max must be > 0, and max must be >= min
-      return isGroupValid && max > 0 && max >= min;
+      return isGroupValid && maxMeters > 0 && maxMeters >= minMeters;
     } else {
-      const meters = imperialToMeters(miles === '' ? 0 : Number(miles), feet === '' ? 0 : Number(feet));
       // Meters must be > 0 for standard mode
-      return isGroupValid && meters > 0;
+      return isGroupValid && radiusMeters > 0;
     }
   };
 
@@ -126,9 +121,13 @@ const AddRadiusModal: React.FC<AddRadiusModalProps> = ({ isOpen, onClose, onConf
                   <div className="relative">
                     <input
                       type="number"
+                      step="any"
                       min="0"
-                      value={miles}
-                      onChange={(e) => setMiles(e.target.value)}
+                      inputMode="decimal"
+                      aria-label="Miles"
+                      value={radiusInput.milesValue}
+                      onChange={(e) => radiusInput.onMilesChange(e.target.value)}
+                      onBlur={radiusInput.onBlur}
                       className="w-full px-3 py-2 bg-dark-surface border border-dark-border rounded focus:outline-none focus:border-primary text-dark-text-primary"
                     />
                     <span className="absolute right-3 top-2 text-xs text-dark-text-secondary font-medium pointer-events-none">mi</span>
@@ -138,10 +137,13 @@ const AddRadiusModal: React.FC<AddRadiusModalProps> = ({ isOpen, onClose, onConf
                   <div className="relative">
                     <input
                       type="number"
+                      step="any"
                       min="0"
-                      max="5279"
-                      value={feet}
-                      onChange={(e) => setFeet(e.target.value)}
+                      inputMode="decimal"
+                      aria-label="Feet"
+                      value={radiusInput.feetValue}
+                      onChange={(e) => radiusInput.onFeetChange(e.target.value)}
+                      onBlur={radiusInput.onBlur}
                       className="w-full px-3 py-2 bg-dark-surface border border-dark-border rounded focus:outline-none focus:border-primary text-dark-text-primary"
                     />
                     <span className="absolute right-3 top-2 text-xs text-dark-text-secondary font-medium pointer-events-none">ft</span>
@@ -162,17 +164,21 @@ const AddRadiusModal: React.FC<AddRadiusModalProps> = ({ isOpen, onClose, onConf
                     <label className="block text-[10px] font-bold text-dark-text-secondary mb-1 uppercase tracking-wider">Min Distance (Farther than...)</label>
                     <div className="flex gap-2">
                       <div className="relative flex-1">
-                        <input 
-                          type="number" value={minMiles}
-                          onChange={(e) => setMinMiles(e.target.value)}
+                        <input
+                          type="number" step="any" min="0" inputMode="decimal" aria-label="Min miles"
+                          value={minRadiusInput.milesValue}
+                          onChange={(e) => minRadiusInput.onMilesChange(e.target.value)}
+                          onBlur={minRadiusInput.onBlur}
                           className="w-full pl-2 pr-6 py-1.5 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary focus:border-primary outline-none"
                         />
                         <span className="absolute right-2 top-1.5 text-[10px] text-dark-text-secondary">mi</span>
                       </div>
                       <div className="relative flex-1">
-                        <input 
-                          type="number" value={minFeet}
-                          onChange={(e) => setMinFeet(e.target.value)}
+                        <input
+                          type="number" step="any" min="0" inputMode="decimal" aria-label="Min feet"
+                          value={minRadiusInput.feetValue}
+                          onChange={(e) => minRadiusInput.onFeetChange(e.target.value)}
+                          onBlur={minRadiusInput.onBlur}
                           className="w-full pl-2 pr-6 py-1.5 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary focus:border-primary outline-none"
                         />
                         <span className="absolute right-2 top-1.5 text-[10px] text-dark-text-secondary">ft</span>
@@ -184,17 +190,21 @@ const AddRadiusModal: React.FC<AddRadiusModalProps> = ({ isOpen, onClose, onConf
                     <label className="block text-[10px] font-bold text-dark-text-secondary mb-1 uppercase tracking-wider">Max Distance (No farther than...)</label>
                     <div className="flex gap-2">
                       <div className="relative flex-1">
-                        <input 
-                          type="number" value={maxMiles}
-                          onChange={(e) => setMaxMiles(e.target.value)}
+                        <input
+                          type="number" step="any" min="0" inputMode="decimal" aria-label="Max miles"
+                          value={maxRadiusInput.milesValue}
+                          onChange={(e) => maxRadiusInput.onMilesChange(e.target.value)}
+                          onBlur={maxRadiusInput.onBlur}
                           className="w-full pl-2 pr-6 py-1.5 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary focus:border-primary outline-none"
                         />
                         <span className="absolute right-2 top-1.5 text-[10px] text-dark-text-secondary">mi</span>
                       </div>
                       <div className="relative flex-1">
-                        <input 
-                          type="number" value={maxFeet}
-                          onChange={(e) => setMaxFeet(e.target.value)}
+                        <input
+                          type="number" step="any" min="0" inputMode="decimal" aria-label="Max feet"
+                          value={maxRadiusInput.feetValue}
+                          onChange={(e) => maxRadiusInput.onFeetChange(e.target.value)}
+                          onBlur={maxRadiusInput.onBlur}
                           className="w-full pl-2 pr-6 py-1.5 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary focus:border-primary outline-none"
                         />
                         <span className="absolute right-2 top-1.5 text-[10px] text-dark-text-secondary">ft</span>

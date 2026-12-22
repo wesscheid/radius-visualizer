@@ -1,0 +1,89 @@
+import React from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import Sidebar from './Sidebar';
+import { useStore, Radius } from '../store/useStore';
+import { imperialToMeters } from '../utils/format';
+
+// uuid v13 ships ESM that CRA's jest transform ignores in node_modules.
+jest.mock('uuid', () => ({ v4: () => 'test-uuid' }));
+jest.mock('../firebase', () => ({
+  auth: { currentUser: null },
+  googleProvider: {},
+}));
+jest.mock('react-firebase-hooks/auth', () => ({
+  useAuthState: () => [null, false],
+}));
+jest.mock('firebase/auth', () => ({
+  linkWithPopup: jest.fn(),
+  signInWithPopup: jest.fn(),
+}));
+jest.mock('firebase/firestore', () => ({
+  doc: jest.fn(),
+  setDoc: jest.fn(),
+  deleteDoc: jest.fn(),
+  writeBatch: jest.fn(),
+}));
+
+const radius: Radius = {
+  id: 'r1',
+  name: 'Location 13',
+  lat: 29.977921,
+  lng: -90.06547,
+  radius: imperialToMeters(5, 2500),
+  color: '#3B82F6',
+  opacity: 0.3,
+  visible: true,
+  borderStyle: 'solid',
+  fill: true,
+  outline: true,
+  groupId: null,
+  notes: '',
+};
+
+beforeEach(() => {
+  useStore.setState({
+    radii: [radius],
+    groups: [],
+    selectedRadiusId: 'r1',
+    sidebarOpen: true,
+    locatingMode: 'standard',
+    intersections: [],
+  });
+});
+
+test('desktop edit panel is height-capped and scrolls internally', () => {
+  const { container } = render(<Sidebar />);
+  // The desktop wrapper (hidden on mobile) must bound its height and
+  // scroll, otherwise the tall form overflows the sidebar/viewport and
+  // the bottom fields are unreachable.
+  const wrapper = container.querySelector('.md\\:max-h-\\[60\\%\\]');
+  expect(wrapper).not.toBeNull();
+  expect(wrapper!.className).toContain('overflow-y-auto');
+  expect(wrapper!.className).toContain('min-h-0');
+  // Bottom-of-form fields exist inside the scrollable wrapper.
+  expect(wrapper!.querySelector('[aria-label="Miles"]')).not.toBeNull();
+  expect(wrapper!.querySelector('[aria-label="Feet"]')).not.toBeNull();
+});
+
+test('typing 458.8 miles syncs feet to 4224 and stores 458.8 mi in meters', () => {
+  render(<Sidebar />);
+  // EditPanel renders for both desktop and mobile; desktop is first.
+  const milesInput = screen.getAllByLabelText('Miles')[0] as HTMLInputElement;
+  const feetInput = screen.getAllByLabelText('Feet')[0] as HTMLInputElement;
+  expect(milesInput.value).toBe('5');
+  expect(feetInput.value).toBe('2500');
+  expect(milesInput.step).toBe('any');
+
+  fireEvent.change(milesInput, { target: { value: '458.8' } });
+
+  expect(milesInput.value).toBe('458.8');
+  expect(feetInput.value).toBe('4224');
+  expect(useStore.getState().radii[0].radius).toBeCloseTo(
+    imperialToMeters(458.8, 0),
+    6
+  );
+
+  fireEvent.blur(milesInput);
+  expect(milesInput.value).toBe('458');
+  expect(feetInput.value).toBe('4224');
+});
