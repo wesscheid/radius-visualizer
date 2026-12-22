@@ -644,15 +644,24 @@ const Sidebar: React.FC = () => {
         </div>
 
         {selectedRadius && (
-          <div className="hidden md:block p-4 bg-dark-bg border-t border-dark-border min-h-0 overflow-y-auto md:max-h-[60%]">
-             <EditPanel
-               key={selectedRadius.id}
-               selectedRadius={selectedRadius}
-               updateRadius={updateRadius}
-               groups={groups}
-               setMapCenter={setMapCenter}
-               setMapZoom={setMapZoom}
-             />
+          <div className="hidden md:flex md:flex-col bg-dark-bg border-t border-dark-border min-h-0 md:max-h-[60%]">
+             {/* Edits save live on change, so Done only deselects (same as
+                 the mobile sheet's Done / backdrop tap). Header sits outside
+                 the scroll area so it's always reachable. */}
+             <div className="flex justify-between items-center px-4 pt-3 pb-2 shrink-0">
+                 <h3 className="font-bold text-lg text-dark-text-primary">Edit Location</h3>
+                 <button onClick={() => selectRadius(null)} className="text-sm text-blue-400 font-semibold px-2 py-1 hover:text-blue-300">Done</button>
+             </div>
+             <div className="p-4 pt-2 min-h-0 overflow-y-auto">
+               <EditPanel
+                 key={selectedRadius.id}
+                 selectedRadius={selectedRadius}
+                 updateRadius={updateRadius}
+                 groups={groups}
+                 setMapCenter={setMapCenter}
+                 setMapZoom={setMapZoom}
+               />
+             </div>
           </div>
         )}
       </div>

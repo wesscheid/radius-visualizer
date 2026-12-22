@@ -58,11 +58,37 @@ test('desktop edit panel is height-capped and scrolls internally', () => {
   // the bottom fields are unreachable.
   const wrapper = container.querySelector('.md\\:max-h-\\[60\\%\\]');
   expect(wrapper).not.toBeNull();
-  expect(wrapper!.className).toContain('overflow-y-auto');
   expect(wrapper!.className).toContain('min-h-0');
-  // Bottom-of-form fields exist inside the scrollable wrapper.
-  expect(wrapper!.querySelector('[aria-label="Miles"]')).not.toBeNull();
-  expect(wrapper!.querySelector('[aria-label="Feet"]')).not.toBeNull();
+  // The form scrolls in an inner area below the always-visible header.
+  const scroller = wrapper!.querySelector('.overflow-y-auto');
+  expect(scroller).not.toBeNull();
+  expect(scroller!.className).toContain('min-h-0');
+  // Bottom-of-form fields exist inside the scrollable area.
+  expect(scroller!.querySelector('[aria-label="Miles"]')).not.toBeNull();
+  expect(scroller!.querySelector('[aria-label="Feet"]')).not.toBeNull();
+});
+
+test('desktop Done button dismisses the edit panel and keeps live edits', () => {
+  render(<Sidebar />);
+  // EditPanel renders for both desktop and mobile; desktop is first.
+  const milesInput = screen.getAllByLabelText('Miles')[0] as HTMLInputElement;
+  fireEvent.change(milesInput, { target: { value: '458.8' } });
+  expect(useStore.getState().radii[0].radius).toBeCloseTo(
+    imperialToMeters(458.8, 0),
+    6
+  );
+
+  const doneButtons = screen.getAllByRole('button', { name: 'Done' });
+  expect(doneButtons.length).toBe(2); // desktop header + mobile sheet
+  fireEvent.click(doneButtons[0]);
+
+  // Deselected: panel gone, edit kept (edits save live on change).
+  expect(useStore.getState().selectedRadiusId).toBeNull();
+  expect(screen.queryByLabelText('Miles')).toBeNull();
+  expect(useStore.getState().radii[0].radius).toBeCloseTo(
+    imperialToMeters(458.8, 0),
+    6
+  );
 });
 
 test('typing 458.8 miles syncs feet to 4224 and stores 458.8 mi in meters', () => {
