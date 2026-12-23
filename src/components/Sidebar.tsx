@@ -105,8 +105,9 @@ const Sidebar: React.FC = () => {
     selectedRadiusId, 
     selectRadius, 
     addRadius,
-    updateRadius, 
+    updateRadius,
     removeRadius,
+    duplicateRadius,
     sidebarOpen,
     toggleSidebar,
     sidebarHeight,
@@ -241,11 +242,80 @@ const Sidebar: React.FC = () => {
   };
 
   const handleGoogleSignIn = async () => {
+    // A guest who picks Login instead of "Save Data (Link Google)"
+    // switches to a different uid and orphans everything saved under
+    // the anonymous account. Warn first when there's anything to lose.
+    if (isGuest && (radii.length > 0 || groups.length > 0)) {
+      const count = radii.length;
+      const proceed = window.confirm(
+        `You have ${count} guest location${count === 1 ? '' : 's'} that won't carry over if you log in — ` +
+        `they belong to this guest session and will be lost.\n\n` +
+        `To keep them, cancel and use "Save Data (Link Google)" instead.\n\n` +
+        `Log in anyway and abandon the guest data?`
+      );
+      if (!proceed) return;
+    }
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error: any) {
       console.error("Error signing in:", error);
       window.alert("Failed to sign in: " + error.message);
+    }
+  };
+
+  const handleSignOut = async () => {
+    const message = isGuest
+      ? "Sign out of this guest session? Guest locations belong to this session and won't come back."
+      : "Sign out? Locations saved to your Google account will be here when you sign back in. " +
+        "The map will switch to a fresh, empty guest session until then.";
+    if (!window.confirm(message)) return;
+    try {
+      await auth.signOut();
+    } catch (error: any) {
+      console.error("Error signing out:", error);
+      window.alert("Failed to sign out: " + error.message);
+    }
+  };
+
+  const handleDeleteRadius = async (radius: Radius) => {
+    if (!window.confirm(`Delete "${radius.name}"? This cannot be undone.`)) return;
+    try {
+      await removeRadius(radius.id);
+    } catch (error) {
+      console.error("Failed to delete location:", error);
+      window.alert("Failed to delete location. Please try again.");
+    }
+  };
+
+  const handleDeleteGroup = async (group: Group) => {
+    const count = radii.filter(r => r.groupId === group.id).length;
+    const message = count > 0
+      ? `Delete group "${group.name}"? Its ${count} location${count === 1 ? '' : 's'} will become ungrouped (not deleted).`
+      : `Delete group "${group.name}"?`;
+    if (!window.confirm(message)) return;
+    try {
+      await removeGroup(group.id);
+    } catch (error) {
+      console.error("Failed to delete group:", error);
+      window.alert("Failed to delete group. Please try again.");
+    }
+  };
+
+  const handleLocatingMode = (mode: 'standard' | 'hybrid') => {
+    setLocatingMode(mode);
+    if (mode === 'hybrid') {
+      // Initialize stored min/max (0.8x/1.2x) for any radius that
+      // doesn't have them, so the edit fields, map annulus, and
+      // trilateration all use the same values instead of the fields
+      // showing derived numbers the map ignores.
+      radii.forEach((r) => {
+        if (r.radiusMin === undefined || r.radiusMax === undefined) {
+          updateRadius(r.id, {
+            radiusMin: r.radiusMin ?? r.radius * 0.8,
+            radiusMax: r.radiusMax ?? r.radius * 1.2,
+          });
+        }
+      });
     }
   };
 
@@ -397,7 +467,7 @@ const Sidebar: React.FC = () => {
           {/* Mode Switcher */}
           <div className="flex p-1 bg-dark-surface rounded-lg mb-4 border border-dark-border">
             <button
-              onClick={() => setLocatingMode('standard')}
+              onClick={() => handleLocatingMode('standard')}
               className={clsx(
                 "flex-1 py-1.5 text-xs font-bold rounded-md transition-all",
                 locatingMode === 'standard' 
@@ -408,7 +478,7 @@ const Sidebar: React.FC = () => {
               Standard
             </button>
             <button
-              onClick={() => setLocatingMode('hybrid')}
+              onClick={() => handleLocatingMode('hybrid')}
               className={clsx(
                 "flex-1 py-1.5 text-xs font-bold rounded-md transition-all",
                 locatingMode === 'hybrid' 
@@ -499,7 +569,7 @@ const Sidebar: React.FC = () => {
                 )}
                 {!isGuest && (
                   <button 
-                    onClick={() => auth.signOut()}
+                    onClick={handleSignOut}
                     className="w-full flex items-center justify-center gap-2 bg-dark-surface hover:bg-gray-700 text-dark-text-primary border border-dark-border py-2 rounded text-sm font-medium transition-colors"
                   >
                     <LogOut size={16} /> Sign Out
@@ -539,22 +609,28 @@ const Sidebar: React.FC = () => {
                   </div>
                   <div className="flex items-center gap-1">
                     {bestFit && (
-                      <button 
+                      <button
                         onClick={() => toggleGroupAnalysis(group.id)}
-                        className={clsx("p-1 rounded", group.showAnalysis ? "text-blue-400 bg-blue-900/30" : "text-dark-text-secondary hover:text-dark-text-primary")}
+                        aria-label={`Toggle analysis for group ${group.name}`}
+                        title="Toggle Analysis"
+                        className={clsx("p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded", group.showAnalysis ? "text-blue-400 bg-blue-900/30" : "text-dark-text-secondary hover:text-dark-text-primary")}
                       >
                         <FileText size={16} />
                       </button>
                     )}
-                    <button 
+                    <button
                       onClick={() => updateGroup(group.id, { visible: !group.visible })}
-                      className="p-1 text-dark-text-secondary hover:text-dark-text-primary rounded"
+                      aria-label={`Toggle visibility of group ${group.name}`}
+                      title={group.visible ? "Hide Group" : "Show Group"}
+                      className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center text-dark-text-secondary hover:text-dark-text-primary rounded"
                     >
                       {group.visible ? <Eye size={16} /> : <EyeOff size={16} />}
                     </button>
-                    <button 
-                      onClick={() => removeGroup(group.id)}
-                      className="p-1 text-dark-text-secondary hover:text-danger rounded"
+                    <button
+                      onClick={() => handleDeleteGroup(group)}
+                      aria-label={`Delete group ${group.name}`}
+                      title="Delete Group"
+                      className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center text-dark-text-secondary hover:text-danger rounded"
                     >
                       <Trash2 size={16} />
                     </button>
@@ -578,8 +654,25 @@ const Sidebar: React.FC = () => {
                         selectedRadiusId === radius.id ? "border-primary bg-blue-900/20" : "border-dark-border hover:border-gray-600"
                       )}
                     >
-                      <span className="text-sm text-dark-text-primary truncate">{radius.name}</span>
-                      <div className="w-2 h-2 rounded-full" style={{ backgroundColor: group.color }}></div>
+                      <span className="text-sm text-dark-text-primary truncate flex-1">{radius.name}</span>
+                      <span className="text-[10px] text-dark-text-secondary mr-1">{formatRadius(radius.radius)}</span>
+                      <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: group.color }}></div>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); updateRadius(radius.id, { visible: !radius.visible }); }}
+                        aria-label={`Toggle visibility of ${radius.name}`}
+                        title={radius.visible ? "Hide" : "Show"}
+                        className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center text-dark-text-secondary hover:text-dark-text-primary rounded flex-shrink-0"
+                      >
+                        {radius.visible ? <Eye size={16} /> : <EyeOff size={16} />}
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); handleDeleteRadius(radius); }}
+                        aria-label={`Delete ${radius.name}`}
+                        title="Delete"
+                        className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center text-dark-text-secondary hover:text-danger rounded flex-shrink-0"
+                      >
+                        <Trash2 size={16} />
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -620,15 +713,19 @@ const Sidebar: React.FC = () => {
                   <div className="flex items-center justify-between mb-2">
                     <span className="font-medium text-dark-text-primary truncate">{radius.name}</span>
                     <div className="flex items-center gap-1">
-                      <button 
+                      <button
                         onClick={(e) => { e.stopPropagation(); updateRadius(radius.id, { visible: !radius.visible }); }}
-                        className="p-1 text-dark-text-secondary hover:text-dark-text-primary rounded"
+                        aria-label={`Toggle visibility of ${radius.name}`}
+                        title={radius.visible ? "Hide" : "Show"}
+                        className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center text-dark-text-secondary hover:text-dark-text-primary rounded"
                       >
                         {radius.visible ? <Eye size={18} /> : <EyeOff size={18} />}
                       </button>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); removeRadius(radius.id); }}
-                        className="p-1 text-dark-text-secondary hover:text-danger rounded"
+                      <button
+                        onClick={(e) => { e.stopPropagation(); handleDeleteRadius(radius); }}
+                        aria-label={`Delete ${radius.name}`}
+                        title="Delete"
+                        className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center text-dark-text-secondary hover:text-danger rounded"
                       >
                         <Trash2 size={18} />
                       </button>
@@ -658,6 +755,8 @@ const Sidebar: React.FC = () => {
                  key={selectedRadius.id}
                  selectedRadius={selectedRadius}
                  updateRadius={updateRadius}
+                 onDelete={() => handleDeleteRadius(selectedRadius)}
+                 onDuplicate={() => duplicateRadius(selectedRadius.id)}
                  groups={groups}
                  setMapCenter={setMapCenter}
                  setMapZoom={setMapZoom}
@@ -678,6 +777,8 @@ const Sidebar: React.FC = () => {
                  key={selectedRadius.id}
                  selectedRadius={selectedRadius}
                  updateRadius={updateRadius}
+                 onDelete={() => handleDeleteRadius(selectedRadius)}
+                 onDuplicate={() => duplicateRadius(selectedRadius.id)}
                  groups={groups}
                  setMapCenter={setMapCenter}
                  setMapZoom={setMapZoom}
@@ -705,6 +806,8 @@ const isValidLatLng = (lat: number, lng: number) =>
 interface EditPanelProps {
   selectedRadius: Radius;
   updateRadius: (id: string, updates: Partial<Radius>) => Promise<void>;
+  onDelete: () => void;
+  onDuplicate: () => void;
   groups: Group[];
   setMapCenter: (lat: number, lng: number) => void;
   setMapZoom: (zoom: number) => void;
@@ -713,6 +816,8 @@ interface EditPanelProps {
 const EditPanel = ({
   selectedRadius,
   updateRadius,
+  onDelete,
+  onDuplicate,
   groups,
   setMapCenter,
   setMapZoom
@@ -722,17 +827,59 @@ const EditPanel = ({
 
   // Miles/feet field pairs. Decimal miles (e.g. 458.8) are accepted and
   // sync the feet field; see useMilesFeetInput for the exact semantics.
-  const radiusInput = useMilesFeetInput(selectedRadius.radius, (meters) =>
-    updateRadius(selectedRadius.id, { radius: meters })
-  );
-  const minRadiusInput = useMilesFeetInput(
-    selectedRadius.radiusMin ?? selectedRadius.radius * 0.8,
-    (meters) => updateRadius(selectedRadius.id, { radiusMin: meters })
-  );
-  const maxRadiusInput = useMilesFeetInput(
-    selectedRadius.radiusMax ?? selectedRadius.radius * 1.2,
-    (meters) => updateRadius(selectedRadius.id, { radiusMax: meters })
-  );
+  // Editing the standard radius clears any stored hybrid range so a
+  // later switch to hybrid re-derives 0.8x/1.2x from the new radius
+  // instead of resurrecting stale min/max.
+  const handleStandardRadius = (meters: number) =>
+    updateRadius(selectedRadius.id, {
+      radius: meters,
+      radiusMin: undefined,
+      radiusMax: undefined,
+    });
+  const radiusInput = useMilesFeetInput(selectedRadius.radius, handleStandardRadius);
+
+  // Hybrid range: fields display stored min/max, or 0.8x/1.2x derived
+  // when unset. The first edit writes BOTH bounds, so the map annulus
+  // and trilateration (which fall back to the full radius when unset)
+  // match what the fields show. Min must stay <= max; an out-of-order
+  // edit is not saved and the field reverts on blur.
+  const effectiveMin = selectedRadius.radiusMin ?? selectedRadius.radius * 0.8;
+  const effectiveMax = selectedRadius.radiusMax ?? selectedRadius.radius * 1.2;
+  const [hybridError, setHybridError] = useState<string | null>(null);
+  const handleMinRadius = (meters: number) => {
+    if (meters > effectiveMax) {
+      setHybridError('Min radius must be less than or equal to max radius — change not saved. Raise max first.');
+      return;
+    }
+    setHybridError(null);
+    updateRadius(selectedRadius.id, { radiusMin: meters, radiusMax: effectiveMax });
+  };
+  const handleMaxRadius = (meters: number) => {
+    if (meters < effectiveMin) {
+      setHybridError('Max radius must be greater than or equal to min radius — change not saved. Lower min first.');
+      return;
+    }
+    setHybridError(null);
+    updateRadius(selectedRadius.id, { radiusMin: effectiveMin, radiusMax: meters });
+  };
+  const minRadiusInput = useMilesFeetInput(effectiveMin, handleMinRadius);
+  const maxRadiusInput = useMilesFeetInput(effectiveMax, handleMaxRadius);
+
+  // If hybrid mode is already on when this radius is selected (mode
+  // switch initializes all radii, but a radius can also arrive later),
+  // persist the derived bounds so display and map agree.
+  React.useEffect(() => {
+    if (
+      locatingMode === 'hybrid' &&
+      (selectedRadius.radiusMin === undefined || selectedRadius.radiusMax === undefined)
+    ) {
+      updateRadius(selectedRadius.id, {
+        radiusMin: effectiveMin,
+        radiusMax: effectiveMax,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locatingMode, selectedRadius.id, selectedRadius.radiusMin, selectedRadius.radiusMax]);
 
   // Lat/lng text drafts: intermediate states ("-", "29.", "") are kept
   // as typed and never emitted, so retyping a coordinate can't eat the
@@ -971,11 +1118,24 @@ const EditPanel = ({
           </div>
           <div>
             <label className="block text-xs font-medium text-dark-text-secondary mb-1">Radius Adjuster</label>
-            <input 
-              type="range" min="100" max="80467" step="10" value={selectedRadius.radius}
-              onChange={(e) => updateRadius(selectedRadius.id, { radius: Number(e.target.value) })}
-              className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer"
-            />
+            {/* Dynamic range: max always covers the current radius
+                (with headroom), so nudging the slider can never snap
+                a typed 458.8 mi radius down to the old ~50 mi cap.
+                Step scales with range; small radii keep 10 m steps. */}
+            {(() => {
+              const sliderMax = Math.max(80467, Math.ceil(selectedRadius.radius * 1.25));
+              const sliderMin = Math.min(100, Math.floor(selectedRadius.radius));
+              const sliderStep = Math.max(10, Math.round(sliderMax / 1000));
+              return (
+                <input
+                  type="range" aria-label="Radius Adjuster"
+                  min={sliderMin} max={sliderMax} step={sliderStep}
+                  value={selectedRadius.radius}
+                  onChange={(e) => handleStandardRadius(Number(e.target.value))}
+                  className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer"
+                />
+              );
+            })()}
             <div className="text-[10px] text-dark-text-secondary mt-1 text-right italic">
               {formatRadius(selectedRadius.radius)}
             </div>
@@ -1008,7 +1168,7 @@ const EditPanel = ({
                 type="number" step="any" min="0" inputMode="decimal" aria-label="Min miles"
                 value={minRadiusInput.milesValue}
                 onChange={(e) => minRadiusInput.onMilesChange(e.target.value)}
-                onBlur={minRadiusInput.onBlur}
+                onBlur={() => { minRadiusInput.onBlur(); if (hybridError) { minRadiusInput.reset(); setHybridError(null); } }}
                 className="flex-1 px-2 py-1 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary"
               />
               <span className="text-[10px] flex items-center">mi</span>
@@ -1016,7 +1176,7 @@ const EditPanel = ({
                 type="number" step="any" min="0" inputMode="decimal" aria-label="Min feet"
                 value={minRadiusInput.feetValue}
                 onChange={(e) => minRadiusInput.onFeetChange(e.target.value)}
-                onBlur={minRadiusInput.onBlur}
+                onBlur={() => { minRadiusInput.onBlur(); if (hybridError) { minRadiusInput.reset(); setHybridError(null); } }}
                 className="flex-1 px-2 py-1 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary"
               />
               <span className="text-[10px] flex items-center">ft</span>
@@ -1030,7 +1190,7 @@ const EditPanel = ({
                 type="number" step="any" min="0" inputMode="decimal" aria-label="Max miles"
                 value={maxRadiusInput.milesValue}
                 onChange={(e) => maxRadiusInput.onMilesChange(e.target.value)}
-                onBlur={maxRadiusInput.onBlur}
+                onBlur={() => { maxRadiusInput.onBlur(); if (hybridError) { maxRadiusInput.reset(); setHybridError(null); } }}
                 className="flex-1 px-2 py-1 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary"
               />
               <span className="text-[10px] flex items-center">mi</span>
@@ -1038,14 +1198,35 @@ const EditPanel = ({
                 type="number" step="any" min="0" inputMode="decimal" aria-label="Max feet"
                 value={maxRadiusInput.feetValue}
                 onChange={(e) => maxRadiusInput.onFeetChange(e.target.value)}
-                onBlur={maxRadiusInput.onBlur}
+                onBlur={() => { maxRadiusInput.onBlur(); if (hybridError) { maxRadiusInput.reset(); setHybridError(null); } }}
                 className="flex-1 px-2 py-1 bg-dark-bg border border-dark-border rounded text-xs text-dark-text-primary"
               />
               <span className="text-[10px] flex items-center">ft</span>
             </div>
           </div>
+
+          {hybridError && (
+            <p role="alert" className="text-[11px] text-red-400 flex items-center gap-1">
+              <AlertCircle size={12} className="flex-shrink-0" /> {hybridError}
+            </p>
+          )}
         </div>
       )}
+
+      <div className="flex gap-3 border-t border-dark-border pt-3">
+        <button
+          onClick={onDuplicate}
+          className="flex-1 flex items-center justify-center gap-2 bg-dark-surface hover:bg-gray-700 text-dark-text-primary border border-dark-border py-2 rounded text-sm font-medium transition-colors"
+        >
+          Duplicate
+        </button>
+        <button
+          onClick={onDelete}
+          className="flex-1 flex items-center justify-center gap-2 bg-red-900/20 hover:bg-red-900/40 text-red-400 border border-red-900/50 py-2 rounded text-sm font-medium transition-colors"
+        >
+          <Trash2 size={16} /> Delete Location
+        </button>
+      </div>
     </div>
   );
 };

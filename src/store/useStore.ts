@@ -74,6 +74,7 @@ interface AppState {
   addRadius: (lat: number, lng: number, userId?: string, options?: { radius?: number, radiusMin?: number, radiusMax?: number, groupId?: string | null }) => Promise<void>;
   updateRadius: (id: string, updates: Partial<Radius>) => Promise<void>;
   removeRadius: (id: string) => Promise<void>;
+  duplicateRadius: (id: string) => Promise<void>;
   
   addGroup: (name: string, color: string, userId?: string) => Promise<string>;
   updateGroup: (id: string, updates: Partial<Group>) => Promise<void>;
@@ -105,6 +106,20 @@ interface AppState {
 }
 
 const DEFAULT_COLORS = ['#EF4444', '#F97316', '#F59E0B', '#10B981', '#3B82F6', '#6366F1', '#8B5CF6', '#EC4899'];
+
+/**
+ * Radius guard, same pattern as the lat/lng guard in updateRadius:
+ * a stored radius must be a positive, finite number of meters.
+ * The cap (10,000 mi) is far above any real use — 458.8 mi is
+ * ~738 km — and only exists to reject garbage (Infinity, 1e308, ...).
+ */
+export const MAX_RADIUS_METERS = 16093440; // 10,000 miles
+
+export const isValidRadiusMeters = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isFinite(value) &&
+  value > 0 &&
+  value <= MAX_RADIUS_METERS;
 
 const filterUndefined = (obj: any) => {
   return Object.entries(obj).reduce((acc, [key, value]) => {
@@ -146,16 +161,29 @@ export const useStore = create<AppState>((set, get) => ({
     const newColor = DEFAULT_COLORS[radii.length % DEFAULT_COLORS.length];
     const id = uuidv4();
     
-    // Default values based on mode
-    const defaultRadius = options?.radius ?? 8046.72; // 5 miles
+    // Default values based on mode. Invalid distances (0, NaN,
+    // negative, absurd) fall back to defaults instead of persisting.
+    const defaultRadius = isValidRadiusMeters(options?.radius)
+      ? options!.radius!
+      : 8046.72; // 5 miles
+    let radiusMin = isValidRadiusMeters(options?.radiusMin)
+      ? options!.radiusMin
+      : (locatingMode === 'hybrid' ? defaultRadius * 0.8 : undefined);
+    let radiusMax = isValidRadiusMeters(options?.radiusMax)
+      ? options!.radiusMax
+      : (locatingMode === 'hybrid' ? defaultRadius * 1.2 : undefined);
+    if (radiusMin !== undefined && radiusMax !== undefined && radiusMin > radiusMax) {
+      radiusMin = locatingMode === 'hybrid' ? defaultRadius * 0.8 : undefined;
+      radiusMax = locatingMode === 'hybrid' ? defaultRadius * 1.2 : undefined;
+    }
     const newRadius: Radius = {
       id,
       name: `Location ${radii.length + 1}`,
       lat,
       lng,
       radius: defaultRadius,
-      radiusMin: options?.radiusMin ?? (locatingMode === 'hybrid' ? defaultRadius * 0.8 : undefined),
-      radiusMax: options?.radiusMax ?? (locatingMode === 'hybrid' ? defaultRadius * 1.2 : undefined),
+      radiusMin,
+      radiusMax,
       color: newColor,
       opacity: 0.3,
       visible: true,
@@ -188,7 +216,26 @@ export const useStore = create<AppState>((set, get) => ({
       const { lng, ...rest } = updates;
       updates = rest;
     }
+    // Same guard for distances: never persist radius/radiusMin/
+    // radiusMax that is 0, negative, NaN, infinite, or absurd.
+    // Explicit undefined is allowed — it clears the hybrid range so
+    // it re-derives from the (standard-mode) radius next time.
+    (['radius', 'radiusMin', 'radiusMax'] as const).forEach((key) => {
+      if (updates[key] !== undefined && !isValidRadiusMeters(updates[key])) {
+        const { [key]: _dropped, ...rest } = updates;
+        updates = rest;
+      }
+    });
     const radius = get().radii.find(r => r.id === id);
+    // Hybrid range must stay ordered: if this update would leave
+    // min > max, drop the range field(s) it tried to set.
+    const effectiveMin = 'radiusMin' in updates ? updates.radiusMin : radius?.radiusMin;
+    const effectiveMax = 'radiusMax' in updates ? updates.radiusMax : radius?.radiusMax;
+    if (effectiveMin !== undefined && effectiveMax !== undefined && effectiveMin > effectiveMax) {
+      const { radiusMin: _min, radiusMax: _max, ...rest } = updates;
+      updates = rest;
+    }
+    if (Object.keys(updates).length === 0) return;
     if (radius?.userId) {
       await setDoc(doc(db, 'radii', id), filterUndefined({ ...radius, ...updates }));
     } else {
@@ -205,8 +252,26 @@ export const useStore = create<AppState>((set, get) => ({
     } else {
       set((state) => ({
         radii: state.radii.filter((r) => r.id !== id),
-        selectedRadiusId: state.selectedRadiusId === id ? null : state.selectedRadiusId,
       }));
+    }
+    // Deselect immediately either way; don't wait for the snapshot.
+    set((state) => ({
+      selectedRadiusId: state.selectedRadiusId === id ? null : state.selectedRadiusId,
+    }));
+  },
+
+  duplicateRadius: async (id) => {
+    const radius = get().radii.find(r => r.id === id);
+    if (!radius) return;
+    const copy: Radius = {
+      ...radius,
+      id: uuidv4(),
+      name: `${radius.name} copy`,
+    };
+    if (copy.userId) {
+      await setDoc(doc(db, 'radii', copy.id), filterUndefined(copy));
+    } else {
+      set((state) => ({ radii: [...state.radii, copy], selectedRadiusId: copy.id }));
     }
   },
 
